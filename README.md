@@ -44,6 +44,8 @@ Every pack starts on a 6 GiB graphics card or a Mac with 16 GiB, and runs faster
 
 [Strata packs on Hugging Face](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata)
 
+**dealignai UNCENSORED GGUF** (Q4_K_M, Q6_K, IQ2_XXS, Q8_0): `DEALIGN-QWEN4.bat` / `./dealign-qwen4.sh` - [setup and numbers](docs/DEALIGN_QWEN4.md).
+
 </details>
 
 <details>

@@ -62,5 +62,32 @@ class OwnFolderShardNames(unittest.TestCase):
                     setup.qwen4_gguf_fetch(a, "shard2", folder, True, "UD-IQ4_XS")
 
 
+class OneFileAsBothShards(unittest.TestCase):
+    """dealignai's Qwen4-35B-A3B-UNCENSORED is ONE GGUF (trunk + PLE table): `--gguf-file shard1=F --gguf-file shard2=F`.  The install's disk check counted both shards
+    as a download (it looked only at the download names), so a full disk stopped an install that downloads nothing."""
+
+    def test_the_named_file_is_the_local_path_of_both_shards(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            one = folder / "Qwen4-35B-A3B-Q4_K_M.gguf"
+            one.write_bytes(BLOB)
+            a = ns(gguf_dir=str(folder), gguf_file=[f"shard1={one}", f"shard2={one}"])
+            with mock.patch.object(setup, "own_files_in", lambda *x, **y: None):
+                for role in ("shard1", "shard2"):
+                    p = setup.qwen4_gguf_local_path(a, role, folder, True, "UD-Q4_K_XL")
+                    self.assertEqual(p, one)
+                    self.assertTrue(setup.qwen4_gguf_have(a, p, qwen4_family.gguf_files("UD-Q4_K_XL")[role][1]))
+                with mock.patch.multiple(setup, **QUIET):
+                    self.assertEqual(setup.qwen4_gguf_fetch(a, "shard1", folder, True, "UD-Q4_K_XL"), one)
+                    self.assertEqual(setup.qwen4_gguf_fetch(a, "shard2", folder, True, "UD-Q4_K_XL"), one)
+
+    def test_without_own_files_the_download_name_is_the_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            a = ns()
+            p = setup.qwen4_gguf_local_path(a, "shard1", folder, False, "UD-Q4_K_XL")
+            self.assertEqual(p, folder / qwen4_family.gguf_files("UD-Q4_K_XL")["shard1"][0].rsplit("/", 1)[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

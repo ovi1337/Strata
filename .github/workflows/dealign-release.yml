@@ -1,0 +1,133 @@
+name: Release (Qwen4 q4_lite engines + dealign launchers)
+
+# Builds the q4_lite shape engine (Qwen4-35B-A3B, e.g. dealignai's UNCENSORED GGUF) for macOS (Metal) and Windows (CUDA 13), packages each
+# with the repository's own packaging scripts and publishes them, with the launchers, as a GitHub release.
+#
+#   git tag dealign-v0.1.75.2-1 && git push origin dealign-v0.1.75.2-1      a release for that tag
+#   Actions -> this workflow -> Run workflow                                 a build only (artifacts, no release) unless "release" is ticked
+#
+# The packages are UNSIGNED (Strata's own feed packages carry an ed25519 signature): the launchers use Strata's signed engine from its update feed;
+# these assets are for people who want an engine built from this tree.  Mac: `xattr -dr com.apple.quarantine <folder>` after unpacking.
+
+on:
+  push:
+    tags: ['dealign-v*']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'publish a GitHub release (tag dealign-manual-<run number>)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  SHAPE: q4_lite
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      engine: ${{ steps.v.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "engine=$(sed -n 's/^project(strata VERSION \([0-9.]*\).*/\1/p' engine/CMakeLists.txt)" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      METAL_CPP_URL: https://developer.apple.com/metal/cpp/files/metal-cpp_26.zip
+      METAL_CPP_SHA256: 4df3c078b9aadcb516212e9cb03004cbc5ce9a3e9c068fa3144d021db585a3a4
+      VERSION: ${{ needs.version.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: brew install ninja
+      - name: metal-cpp
+        run: |
+          curl -fsSL "$METAL_CPP_URL" -o metal-cpp.zip
+          echo "$METAL_CPP_SHA256  metal-cpp.zip" | shasum -a 256 -c -
+          unzip -q metal-cpp.zip -d "$RUNNER_TEMP/mcpp"
+      - name: Build and package (tools/packaging/mac/build_engine.sh, SHAPE=q4_lite)
+        run: |
+          METAL_CPP_DIR="$RUNNER_TEMP/mcpp/metal-cpp" SYMBOLS_DIR="$RUNNER_TEMP/symbols" \
+            bash tools/packaging/mac/build_engine.sh --version "$VERSION" --work "$RUNNER_TEMP/pkg" --jobs 3
+          pkg="$RUNNER_TEMP/pkg/pkg-mac/$VERSION-macos-arm64-metal"
+          "$pkg/strata" --geometry | head -n 1 | grep -qx q4_lite
+          mkdir -p dist
+          tar -czf "dist/strata-q4-lite-$VERSION-macos-arm64-metal.tar.gz" -C "$RUNNER_TEMP/pkg/pkg-mac" "$VERSION-macos-arm64-metal"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-macos-arm64-metal
+          path: dist/*.tar.gz
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      VERSION: ${{ needs.version.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: CUDA 13.0
+        uses: Jimver/cuda-toolkit@v0.2.24
+        with:
+          cuda: '13.0.2'
+          method: local
+      - name: MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Ninja
+        run: choco install ninja -y --no-progress
+      - name: Build and package (tools/packaging/build_cuda_windows.py cuda13, SHAPE=q4_lite)
+        shell: cmd
+        env:
+          BUILD_JOBS: '4'
+          OUT: ${{ runner.temp }}\out-engine
+          BUILD: ${{ runner.temp }}\build-win
+          BUILD_VISION_DIR: ${{ runner.temp }}\build-vision
+          Q4LITE_BUILD: ${{ runner.temp }}\build-q4lite
+          SYMBOLS_DIR: ${{ runner.temp }}\symbols
+        run: |
+          set "CUDA_PATH_V13_0=%CUDA_PATH%"
+          python tools\packaging\build_cuda_windows.py cuda13 || exit /b 1
+          dir "%OUT%"
+      - name: Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $pkg = Get-ChildItem "$env:RUNNER_TEMP\out-engine" -Directory | Select-Object -First 1
+          Compress-Archive -Path $pkg.FullName -DestinationPath "dist\strata-q4-lite-$env:VERSION-windows-x64-cuda13.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-windows-x64-cuda13
+          path: dist/*.zip
+
+  release:
+    needs: [version, mac, windows]
+    if: startsWith(github.ref, 'refs/tags/dealign-v') || inputs.release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Launchers
+        run: |
+          cp dealign-qwen4.sh DEALIGN-QWEN4.bat docs/DEALIGN_QWEN4.md dist/
+          (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dealign-manual-{0}', github.run_number) }}
+          name: Strata q4_lite ${{ needs.version.outputs.engine }} + Qwen4-35B-A3B-UNCENSORED launchers
+          body_path: docs/DEALIGN_QWEN4.md
+          files: dist/*

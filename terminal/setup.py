@@ -11797,6 +11797,16 @@ def qwen4_gguf_own_file(role: str, folder: Path, build: str | None = None) -> Pa
     return None
 
 
+def qwen4_gguf_local_path(a, role: str, folder: Path, own: bool, build: str | None = None) -> Path:
+    """Where a file of a GGUF build is on the disk for the install's size and disk checks: the download name in `folder`; for the person's own files, when that is not there, the file
+    `--gguf-file ROLE=PATH` named (one single-file GGUF, e.g. dealignai's, can be shard 1 and shard 2), then the folder's file under its quant's name (#7881).  The same order as qwen4_gguf_fetch."""
+    name, size, _sha = qwen4_family.gguf_files(build)[role]
+    p = folder / name.rsplit("/", 1)[-1]
+    if own and not qwen4_gguf_have(a, p, size):
+        p = own_file_map(a).get(role) or qwen4_gguf_own_file(role, folder, build) or p
+    return p
+
+
 def own_file_map(a) -> dict:
     """`--gguf-file ROLE=PATH` (strata scan found the files by content): role -> the file, for the roles of a Qwen4 GGUF build.  A path that is not a file is ignored."""
     out: dict = {}
@@ -12045,17 +12055,12 @@ def install_qwen4_gguf(a, family, fam, gpu, hip, amd, cuda_tk, port, adopted, *,
     files = qwen4_family.gguf_files(model)
     main_here = True                                                                # the model's own two shards are already on the disk: a Load / Prepare of an existing model, not a fresh download
     for r in ("shard1", "shard2"):
-        p = folder / files[r][0].rsplit("/", 1)[-1]
-        if own and not qwen4_gguf_have(a, p, files[r][1]):
-            p = qwen4_gguf_own_file(r, folder, model) or p
+        p = qwen4_gguf_local_path(a, r, folder, own, model)
         main_here = main_here and qwen4_gguf_have(a, p, files[r][1])
     mac_gguf = str(backend or "").lower() == "metal"                                # the Metal engine reads the draft layer as mtp-q2_0.gguf beside a runtime folder, not the CUDA-style mtp-rt: qwen4_gguf_metal_mtp
     defer_mtp = mtp_mode != "off" and qwen4_defer_drafter(a, mtp_mode, main_here)
     for r in roles:
-        base = files[r][0].rsplit("/", 1)[-1]
-        p = folder / base
-        if own and not qwen4_gguf_have(a, p, files[r][1]):
-            p = qwen4_gguf_own_file(r, folder, model) or p        # the person's own folder: shard 2 under its quant's name (#7881)
+        p = qwen4_gguf_local_path(a, r, folder, own, model)
         if not qwen4_gguf_have(a, p, files[r][1]):
             part = p.with_name(p.name + ".part")
             left += (qwen4_gguf_bytes(r, model) - (part.stat().st_size if part.is_file() else 0)) / 1e9
