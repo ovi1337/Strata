@@ -76,11 +76,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: CUDA 13.0
-        uses: Jimver/cuda-toolkit@v0.2.24
-        with:
-          cuda: '13.0.2'
-          method: local
+      - name: CUDA 13.0 (NVIDIA network installer, silent, no driver)
+        shell: pwsh
+        run: |
+          $v = '13.0.2'; $m = '13.0'
+          Invoke-WebRequest -UseBasicParsing "https://developer.download.nvidia.com/compute/cuda/$v/network_installers/cuda_${v}_windows_network.exe" -OutFile "$env:RUNNER_TEMP\cuda.exe"
+          $parts = 'nvcc','crt','nvvm','nvptxcompiler','nvjitlink','nvrtc','nvrtc_dev','cudart','cublas','cublas_dev','thrust','cuobjdump','nvdisasm','visual_studio_integration' | ForEach-Object { "${_}_$m" }
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\cuda.exe" -ArgumentList (@('-s') + $parts + @('-n')) -Wait -PassThru
+          $root = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v$m"
+          if (-not (Test-Path "$root\bin\nvcc.exe")) { throw "CUDA install failed (exit $($p.ExitCode)): no $root\bin\nvcc.exe" }
+          & "$root\bin\nvcc.exe" --version
+          "CUDA_PATH=$root" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "CUDA_PATH_V13_0=$root" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "$root\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: MSVC x64
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -97,7 +105,6 @@ jobs:
           Q4LITE_BUILD: ${{ runner.temp }}\build-q4lite
           SYMBOLS_DIR: ${{ runner.temp }}\symbols
         run: |
-          set "CUDA_PATH_V13_0=%CUDA_PATH%"
           python tools\packaging\build_cuda_windows.py cuda13 || exit /b 1
           dir "%OUT%"
       - name: Zip
